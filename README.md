@@ -78,13 +78,14 @@ runners, so macOS artifacts still come from the local publish path.
 jobs, tag gating, and `bash -n` on every embedded script) and runs in the
 gate.
 
-GitHub Actions runs `just v0` verbatim (plus clippy), so CI and the local gate
-cannot drift. Without `just`, the same steps are:
+GitHub Actions runs `just v0` verbatim, so CI and the local gate cannot drift.
+Without `just`, the same steps are:
 
 ```bash
 cd web/v0 && node --experimental-strip-types --test src/*.test.ts
 (cd web/workbench && node --test)
 cargo fmt -p imperium-core -p imperium-store -p imperium-cli --check
+cargo clippy -p imperium-core -p imperium-store -p imperium-cli --all-targets -- -D warnings
 cargo test -p imperium-core
 cargo test -p imperium-store
 cargo test -p imperium-cli

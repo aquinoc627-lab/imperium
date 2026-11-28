@@ -6,9 +6,9 @@ help:
 	@just --list
 
 # One-shot after clone. Requires Node 22+ and rustup (compiler pinned in rust-toolchain.toml).
-# Formatting fails the gate the way warnings do: fmt-check runs first, so drift
-# is rejected before any test compiles.
-v0: fmt-check test-v0-js test-workbench test-v0-rust
+# Formatting and lints fail the gate the way warnings do: fmt-check and lint-rust
+# run first, so drift is rejected before any test compiles.
+v0: fmt-check lint-rust test-v0-js test-workbench test-v0-rust
 	bash scripts/test-toolchain-pin.sh
 	bash scripts/v0-smoke.sh
 	bash scripts/test-release.sh

@@ -11,8 +11,9 @@ env:
   RUST_BACKTRACE: 1
   CARGO_TERM_COLOR: always
 
-# The product gate is `just v0` plus clippy on workspace members, and CI runs
-# that gate verbatim so it cannot drift from the local one: earlier CI ran only
+# The product gate is `just v0` (fmt, clippy and tests for the workspace
+# members), and CI runs that gate verbatim so it cannot drift from the local
+# one: earlier CI ran only
 # `cargo test -p imperium-core --lib`, which skipped the contract and property
 # suites (kernel parity with web/v0) and four of the gate scripts.
 # This is the only workflow that runs the gate. There is no path-filtered
@@ -37,7 +38,5 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v2
-      - name: Clippy (workspace members only)
-        run: cargo clippy -p imperium-core -p imperium-store -p imperium-cli --all-targets -- -D warnings
       - name: Full gate (just v0)
         run: just v0

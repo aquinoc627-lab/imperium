@@ -27,7 +27,7 @@ Nix is optional (`nix develop`). Python is only needed if you touch `schemas/int
 1. Branch from `master`.
 2. Change only the working product unless a named spec says otherwise.
 3. Keep `just v0` green.
-4. Clippy the members:
+4. Clippy runs inside the gate; to run it alone:
 
 ```bash
 cargo clippy -p imperium-core -p imperium-store -p imperium-cli --all-targets -- -D warnings

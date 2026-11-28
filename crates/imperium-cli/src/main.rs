@@ -664,6 +664,11 @@ struct PolicyTestEntry {
     verb: String,
     path: String,
     expect: String,
+    /// Optional payload for `write`/`append` entries. It stands in for the
+    /// task description, so `deny containing` can be tested against the same
+    /// action text execution evaluates.
+    #[serde(default)]
+    contents: Option<String>,
 }
 
 fn policy_test(home: &V0Home) -> Result<()> {
@@ -688,13 +693,20 @@ fn policy_test(home: &V0Home) -> Result<()> {
                     entry.verb, entry.path, entry.expect
                 );
             }
-            return Ok(());
+            // Fail closed: a gate that cannot load its policy must not exit 0.
+            bail!("policy test: policy.imp failed to load ({e}); every entry is a failure");
         }
     };
 
     let mut passed = 0;
     let mut failed = 0;
     for entry in &entries {
+        // Two `write` entries on one path differ only by payload, so the
+        // label carries the contents when an entry sets them.
+        let label = match entry.contents.as_deref() {
+            Some(contents) => format!("{} {} (contents {:?})", entry.verb, entry.path, contents),
+            None => format!("{} {}", entry.verb, entry.path),
+        };
         let verb = match entry.verb.as_str() {
             "read" => "read",
             "write" => "write",
@@ -702,20 +714,34 @@ fn policy_test(home: &V0Home) -> Result<()> {
             "list" => "list",
             "fetch" => "fetch",
             _ => {
-                println!("FAIL {} {} (expected '{}', unknown verb)", entry.verb, entry.path, entry.expect);
+                println!("FAIL {label} (expected '{}', unknown verb)", entry.expect);
                 failed += 1;
                 continue;
             }
         };
-        let resolved = imperium_core::v0::resolve_scratch_path(&entry.path);
-        let host = match &resolved {
-            Err(e) => e.to_string(),
-            Ok(p) if imperium_core::v0::is_sensitive_path(p) => {
-                imperium_core::v0::SENSITIVE_DENIED_REASON.to_string()
-            }
-            Ok(_) => "ok".to_string(),
+        // Evaluate against what the policy actually sees at runtime: the
+        // scratch-relative path for filesystem verbs, the lowercase hostname
+        // for fetch. An unresolvable entry falls back to its literal path so a
+        // rule written against it still evaluates — never a sentinel string.
+        let target = if verb == "fetch" {
+            imperium_core::v0::fetch_url_host(&entry.path).unwrap_or_else(|_| entry.path.clone())
+        } else {
+            imperium_core::v0::resolve_scratch_path(&entry.path)
+                .unwrap_or_else(|_| entry.path.clone())
         };
-        let decision = match policy.as_ref().map(|p| p.evaluate(verb, &host, &entry.path)) {
+        // `contents` stands in for the task payload, so write/append entries
+        // exercise `deny containing` the way execute does. Fetch keeps the URL
+        // as its action text; every other verb sees the resolved path.
+        let text = if verb == "fetch" {
+            entry.path.clone()
+        } else {
+            imperium_core::v0::policy_action_text(
+                verb,
+                &target,
+                entry.contents.as_deref().unwrap_or(""),
+            )
+        };
+        let decision = match policy.as_ref().map(|p| p.evaluate(verb, &target, &text)) {
             Some(d) => d,
             None => imperium_core::policy::imp::PolicyDecision::Allow { rule: None },
         };
@@ -726,23 +752,17 @@ fn policy_test(home: &V0Home) -> Result<()> {
         };
         let expected = &entry.expect;
         if got == expected {
-            println!("PASS {} {}", entry.verb, entry.path);
+            println!("PASS {label}");
             passed += 1;
         } else {
-            println!(
-                "FAIL {} {} (expected {}, got {})",
-                entry.verb, entry.path, expected, got
-            );
+            println!("FAIL {label} (expected {expected}, got {got})");
             failed += 1;
         }
     }
 
-    println!(
-        "policy test: {} passed, {} failed",
-        passed, failed
-    );
+    println!("policy test: {} passed, {} failed", passed, failed);
     if failed > 0 {
-        std::process::exit(1);
+        bail!("{failed} policy test(s) failed");
     }
     Ok(())
 }
@@ -1349,5 +1369,84 @@ mod policy_tool_tests {
         assert!(out.contains("intents in ledger: 1"), "{out}");
         assert!(out.contains("(no policy.imp"), "{out}");
         assert!(out.contains("echo x1"), "{out}");
+    }
+
+    fn write_policy_test_files(home: &V0Home, policy: &str, tests: &str) {
+        fs::write(home.root.join("policy.imp"), policy).unwrap();
+        fs::write(home.root.join("policy.tests.json"), tests).unwrap();
+    }
+
+    #[test]
+    fn policy_test_evaluates_path_rules_against_the_resolved_path() {
+        let home = tmp_home();
+        write_policy_test_files(
+            &home,
+            "deny read matching scratch/notes*\nallow fetch to api.example.com\n",
+            r#"[
+                {"verb":"read","path":"notes.txt","expect":"deny"},
+                {"verb":"read","path":"other.txt","expect":"allow"},
+                {"verb":"fetch","path":"https://api.example.com/x","expect":"allow"}
+            ]"#,
+        );
+        // The deny rule names the resolved path, the allow rule names the
+        // host: both must match, or the harness reports false FAILs.
+        policy_test(&home).expect("policy test must pass on matching entries");
+    }
+
+    #[test]
+    fn policy_test_checks_write_and_append_contents() {
+        let home = tmp_home();
+        write_policy_test_files(
+            &home,
+            "deny containing password\n",
+            r#"[
+                {"verb":"write","path":"notes.txt","contents":"password123","expect":"deny"},
+                {"verb":"write","path":"notes.txt","contents":"hello","expect":"allow"},
+                {"verb":"append","path":"log.txt","contents":"password=1","expect":"deny"},
+                {"verb":"append","path":"log.txt","contents":"more","expect":"allow"},
+                {"verb":"read","path":"notes.txt","contents":"password123","expect":"allow"}
+            ]"#,
+        );
+        // Payloads reach `deny containing` for write/append; read sees the path
+        // alone, so its contents must not leak into the decision.
+        policy_test(&home).expect("content entries must pass");
+    }
+
+    #[test]
+    fn policy_test_fails_when_contents_should_have_been_denied() {
+        let home = tmp_home();
+        write_policy_test_files(
+            &home,
+            "deny containing password\n",
+            r#"[{"verb":"write","path":"notes.txt","contents":"password123","expect":"allow"}]"#,
+        );
+        // Regression: `contents` used to be ignored, so this entry passed while
+        // execution denied the same write.
+        assert!(policy_test(&home).is_err());
+    }
+
+    #[test]
+    fn policy_test_fails_when_an_entry_disagrees() {
+        let home = tmp_home();
+        write_policy_test_files(
+            &home,
+            "deny read matching scratch/notes*\n",
+            r#"[{"verb":"read","path":"notes.txt","expect":"allow"}]"#,
+        );
+        assert!(policy_test(&home).is_err());
+    }
+
+    #[test]
+    fn policy_test_fails_closed_when_the_policy_cannot_load() {
+        let home = tmp_home();
+        write_policy_test_files(
+            &home,
+            "allow everything\n",
+            r#"[{"verb":"read","path":"notes.txt","expect":"deny"}]"#,
+        );
+        assert!(
+            policy_test(&home).is_err(),
+            "an unloadable policy must fail the gate, not exit 0"
+        );
     }
 }

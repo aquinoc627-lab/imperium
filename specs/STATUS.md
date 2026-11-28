@@ -42,7 +42,8 @@ validated against the shared fixtures in `tests/contract/v0_kernel.json`.
 
 ## CI portability
 
-- Primary: GitHub Actions (`ci.yaml`, `v0.yaml`, `release.yaml`).
+- Primary: GitHub Actions (`ci.yaml` runs the whole gate; `release.yaml`
+  publishes).
 - Fallback mirror: `.gitlab-ci.yml` (js + rust gate jobs; Linux-only
   release job — GitLab.com free has no macOS runners, so macOS artifacts
   come from the local publish path in specs/22-release.md). The pipeline

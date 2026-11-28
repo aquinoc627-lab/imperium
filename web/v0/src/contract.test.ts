@@ -6,6 +6,7 @@ import { compileRules } from "./compiler.ts";
 import { foldEvents } from "./replay.ts";
 import { simulateStatic } from "./simulate.ts";
 import { issueToken, signClaims } from "./token.ts";
+import { policyDigest } from "./digest.ts";
 import { localPropose } from "./propose.ts";
 import {
   builtinContentDenied,
@@ -99,6 +100,19 @@ test("contract: token canonical signatures match shared fixtures", async () => {
       c.claims.issued_at,
     );
     assert.equal(issued.signature, c.signature_hex, `case ${c.name}: issued mismatch`);
+  }
+});
+
+test("contract: policy digests match shared fixtures", async () => {
+  for (const c of fx.policy_digest_cases) {
+    const policy = c.policy
+      ? (() => {
+          const { policy, issues } = parsePolicyLenient(c.policy);
+          assert.equal(issues.length, 0, "fixture policy must parse");
+          return policy;
+        })()
+      : undefined;
+    assert.equal(await policyDigest(policy), c.digest, `case ${c.name}`);
   }
 });
 

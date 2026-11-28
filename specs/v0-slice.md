@@ -49,8 +49,15 @@ Static planner only:
 
 1. Compile (or propose-then-compile) → IR version 1.
 2. Simulate. High-risk / unknown cap cannot be approved.
-3. Approve issues a one-shot HMAC-SHA256 token (nonce, expiry, subset permissions).
-4. Execute without approve, with a bad/expired/reused/revoked token, or with a capability mismatch is rejected.
+3. Approve issues a one-shot HMAC-SHA256 token (nonce, expiry, subset permissions)
+   that also signs the sha256 of the approved intent IR and of the effective
+   policy (canonical rule text: comments, blank lines and formatting excluded).
+   Approval requires the stored dry run to have been computed for the same bytes:
+   `IntentSimulated` records the IR digest, and a mismatch means re-simulate.
+4. Execute without approve, with a bad/expired/reused/revoked token, with a
+   capability mismatch, or after the intent or the policy changed since
+   approval (`intent modified since approval` / `policy modified since
+   approval`) is rejected. Re-approve to run the new bytes.
 5. Replay folds the event log. The fold is the source of truth.
 
 Events: `IntentProposed?`, `IntentCompiled`, `IntentSimulated`, `IntentApproved`, `TokenIssued`, `TokenRevoked?`, `TaskStarted`, `TaskSucceeded` | `TaskFailed`, `IntentReplayed`.

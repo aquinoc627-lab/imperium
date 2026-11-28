@@ -1,4 +1,4 @@
-import { KNOWN_CAPABILITIES, WRITE_CAPABILITY, READ_CAPABILITY, APPEND_CAPABILITY, LIST_CAPABILITY, HTTP_CAPABILITY, fetchUrlHost, FETCH_NO_ALLOW_RULE } from "./compiler.ts";
+import { KNOWN_CAPABILITIES, WRITE_CAPABILITY, READ_CAPABILITY, APPEND_CAPABILITY, LIST_CAPABILITY, HTTP_CAPABILITY, ECHO_CAPABILITY, fetchUrlHost, FETCH_NO_ALLOW_RULE } from "./compiler.ts";
 import type { Effect, EffectPreview, IntentIR, SimulationResult } from "./types.ts";
 import { pathAllowed } from "./token.ts";
 import { resolveScratchPath } from "./scratch.ts";
@@ -20,7 +20,8 @@ export function isSensitivePath(path: string): boolean {
     });
 }
 
-function hostOp(capability: string): string {
+/** The `.imp` verb a capability executes under (mirror of the CLI's host_verb). */
+export function hostVerb(capability: string): string {
   switch (capability) {
     case WRITE_CAPABILITY:
       return "write";
@@ -32,6 +33,8 @@ function hostOp(capability: string): string {
       return "list";
     case HTTP_CAPABILITY:
       return "fetch";
+    case ECHO_CAPABILITY:
+      return "echo";
     default:
       return "effect";
   }
@@ -49,6 +52,7 @@ function grantPrefixes(capability: string): string[] {
 function previewEffect(
   effect: Effect,
   capability: string,
+  contents: string,
   policy?: Policy,
 ): EffectPreview {
   if (effect.type === "echo") {
@@ -86,7 +90,7 @@ function previewEffect(
     }
     return deny(FETCH_NO_ALLOW_RULE);
   }
-  const op = hostOp(capability);
+  const op = hostVerb(capability);
   const deny = (path: string, reason: string): EffectPreview => ({
     kind: "denied",
     capability,
@@ -104,8 +108,12 @@ function previewEffect(
     return deny(resolved.path, SENSITIVE_DENIED_REASON);
   }
   // User policy layer (can only deny more than the host firewall).
+  // Write/append action text is "<resolved path> <contents>": the policy must
+  // see the payload, exactly as it does at execute time. Read/list see the
+  // path alone.
   if (policy) {
-    const decision: PolicyDecision = evaluate(policy, op, resolved.path, resolved.path);
+    const actionText = policyActionText(op, resolved.path, contents);
+    const decision: PolicyDecision = evaluate(policy, op, resolved.path, actionText);
     if (decision.kind === "deny") {
       return deny(resolved.path, `policy: ${decision.reason}`);
     }
@@ -145,7 +153,12 @@ export function simulateStatic(ir: IntentIR, policy?: Policy): SimulationResult 
       continue;
     }
     for (const effect of effects) {
-      const preview = previewEffect(effect, task.capabilities[0] ?? "", policy);
+      const preview = previewEffect(
+        effect,
+        task.capabilities[0] ?? "",
+        task.description ?? "",
+        policy,
+      );
       if (preview.kind === "denied") denied = true;
       effects_preview.push(preview);
     }
@@ -161,6 +174,43 @@ export function simulateStatic(ir: IntentIR, policy?: Policy): SimulationResult 
     notes,
     effects_preview,
   };
+}
+
+/**
+ * Policy action text for one effect: write/append carry the payload, echo
+ * carries its message, everything else sees the path alone. Mirror of
+ * `policy_action_text` in imperium-core::v0.
+ */
+function policyActionText(verb: string, path: string, contents: string): string {
+  if (verb === "write" || verb === "append") return `${path} ${contents}`;
+  if (verb === "echo") return contents;
+  return path;
+}
+
+export interface ExecutePolicyGate {
+  verb: string;
+  path: string;
+  text: string;
+  decision: PolicyDecision;
+}
+
+/**
+ * Execute-time policy gate — mirrors the CLI's `execute_inner`: the session
+ * policy is evaluated against the action about to run, never against the
+ * decision cached at simulate time. A deny blocks execution.
+ */
+export function evaluateExecutePolicy(
+  policy: Policy | undefined,
+  capability: string,
+  path: string,
+  contents: string,
+): ExecutePolicyGate {
+  const verb = hostVerb(capability);
+  const text = policyActionText(verb, path, contents);
+  const decision: PolicyDecision = policy
+    ? evaluate(policy, verb, path, text)
+    : { kind: "allow", rule: null };
+  return { verb, path, text, decision };
 }
 
 export function knownWriteCapability(capability: string): boolean {

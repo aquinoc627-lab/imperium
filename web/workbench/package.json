@@ -1,0 +1,12 @@
+{
+  "name": "@imperium/workbench",
+  "private": true,
+  "type": "module",
+  "description": "Zero-install browser projector for the web/v0 kernel.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -119,7 +119,19 @@ proptest! {
     fn token_roundtrip_tamper_and_net_floor(secret in any_nl()) {
         // Echo grants carry no fs permissions; tokens must match that shape.
         let perms = Permissions::empty();
-        let token = issue_token(ECHO_CAP, "cli", "intent-1", perms, 1000, 60_000, &secret);
+        let token = issue_token(
+            TokenDraft {
+                capability: ECHO_CAP,
+                subject: "cli",
+                intent_id: "intent-1",
+                ir_sha256: "ir-digest",
+                policy_sha256: "policy-digest",
+                permissions: perms,
+                now_ms: 1000,
+                ttl_ms: 60_000,
+            },
+            &secret,
+        );
         let seen = std::collections::HashSet::new();
         let revoked = std::collections::HashSet::new();
         let grant = grant_for_capability(ECHO_CAP);

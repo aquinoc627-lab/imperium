@@ -525,6 +525,7 @@
         "capability": "cap.write",
         "subject": "cli",
         "intent_id": "intent-fixture-1",
+        "ir_sha256": "b41fbda62d67e48f9531eee986d3e31c9660d93bc65e0623c0baab5434f328f1",
         "permissions": {
           "fs": [
             "scratch"
@@ -532,12 +533,40 @@
           "net": [],
           "env": []
         },
+        "policy_sha256": "022907ab3e07a3ed433adf6c75f4b89dfc3d2733d78e434b10026af094874ceb",
         "nonce": "nonce-fixture-1",
         "issued_at": 1999999940000,
         "expires_at": 2000000000000
       },
       "secret": "fixture-secret",
-      "signature_hex": "837095c7f6caf8ba05a8de21c402e86551cd6b957b4ac803d4307b10c0d2bac2"
+      "signature_hex": "52a9aaabdbd89edf8c7a03daf49dcfcb9930e468713b896bc22bccb5f2e5722f"
+    }
+  ],
+  "policy_digest_cases": [
+    {
+      "name": "no_policy",
+      "policy": null,
+      "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "empty_policy_digests_like_none",
+      "policy": "",
+      "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "comments_and_blank_lines_are_not_part_of_the_digest",
+      "policy": "# audit note\n\ndeny read matching *.key\n",
+      "digest": "022907ab3e07a3ed433adf6c75f4b89dfc3d2733d78e434b10026af094874ceb"
+    },
+    {
+      "name": "three_rules",
+      "policy": "deny read matching *.key\nrequire approval write\nallow fetch to api.example.com\n",
+      "digest": "ed08b84dcade8d060415f95de300d6284c0099c7aaeacb8974a6bc2fefd17619"
+    },
+    {
+      "name": "content_deny_and_allow_under_forms",
+      "policy": "deny containing password\nallow write under scratch/notes\n",
+      "digest": "3a82600ad4ab1b525b4e5939c1af886e1b545b2b284a68ecdd04d6c977df269e"
     }
   ],
   "simulate_cases": [
@@ -1034,6 +1063,181 @@
             "capability": "cap.http",
             "path": "https://localhost/x",
             "reason": "local address denied"
+          }
+        ]
+      }
+    },
+    {
+      "name": "policy_denies_write_contents",
+      "ir": {
+        "id": "00000000-0000-0000-0000-0000000000f1",
+        "name": "Write scratch/notes.txt",
+        "nl_source": "Write file notes.txt with contents password123",
+        "goal": {
+          "description": "Write scratch/notes.txt",
+          "category": "Automation",
+          "priority": "Normal"
+        },
+        "constraints": [],
+        "success_criteria": [],
+        "tasks": [
+          {
+            "id": "00000000-0000-0000-0000-0000000000f2",
+            "name": "Write",
+            "description": "password123",
+            "kind": "Custom",
+            "capabilities": [
+              "cap.write"
+            ],
+            "dependencies": [],
+            "estimated_duration_ms": 20,
+            "target_path": "scratch/notes.txt",
+            "effects": [
+              {
+                "type": "write",
+                "path": "scratch/notes.txt",
+                "size_bytes": 11
+              }
+            ]
+          }
+        ],
+        "risk_score": 0.5,
+        "requires_approval": true,
+        "version": 2,
+        "compiled_at": "2026-01-01T00:00:00Z",
+        "compiler_version": "imperium-intent-rules-0.4.0"
+      },
+      "policy": "deny containing password",
+      "expected": {
+        "success_probability": 0,
+        "risk": 1,
+        "duration_ms": 20,
+        "notes": [
+          "Capability cap.write allowed.",
+          "Dry-run denied one or more effects; approval is not possible."
+        ],
+        "effects_preview": [
+          {
+            "kind": "denied",
+            "capability": "cap.write",
+            "path": "scratch/notes.txt",
+            "reason": "policy: deny containing password"
+          }
+        ]
+      }
+    },
+    {
+      "name": "policy_denies_append_contents",
+      "ir": {
+        "id": "00000000-0000-0000-0000-0000000000f3",
+        "name": "Append scratch/log.txt",
+        "nl_source": "Append file log.txt with contents password123",
+        "goal": {
+          "description": "Append scratch/log.txt",
+          "category": "Automation",
+          "priority": "Normal"
+        },
+        "constraints": [],
+        "success_criteria": [],
+        "tasks": [
+          {
+            "id": "00000000-0000-0000-0000-0000000000f4",
+            "name": "Append",
+            "description": "password123",
+            "kind": "Custom",
+            "capabilities": [
+              "cap.append"
+            ],
+            "dependencies": [],
+            "estimated_duration_ms": 20,
+            "target_path": "scratch/log.txt",
+            "effects": [
+              {
+                "type": "append",
+                "path": "scratch/log.txt",
+                "size_bytes": 11
+              }
+            ]
+          }
+        ],
+        "risk_score": 0.4,
+        "requires_approval": true,
+        "version": 2,
+        "compiled_at": "2026-01-01T00:00:00Z",
+        "compiler_version": "imperium-intent-rules-0.4.0"
+      },
+      "policy": "deny containing password",
+      "expected": {
+        "success_probability": 0,
+        "risk": 1,
+        "duration_ms": 20,
+        "notes": [
+          "Capability cap.append allowed.",
+          "Dry-run denied one or more effects; approval is not possible."
+        ],
+        "effects_preview": [
+          {
+            "kind": "denied",
+            "capability": "cap.append",
+            "path": "scratch/log.txt",
+            "reason": "policy: deny containing password"
+          }
+        ]
+      }
+    },
+    {
+      "name": "policy_allows_write_without_denied_substring",
+      "ir": {
+        "id": "00000000-0000-0000-0000-0000000000f5",
+        "name": "Write scratch/notes.txt",
+        "nl_source": "Write file notes.txt with contents hello",
+        "goal": {
+          "description": "Write scratch/notes.txt",
+          "category": "Automation",
+          "priority": "Normal"
+        },
+        "constraints": [],
+        "success_criteria": [],
+        "tasks": [
+          {
+            "id": "00000000-0000-0000-0000-0000000000f6",
+            "name": "Write",
+            "description": "hello",
+            "kind": "Custom",
+            "capabilities": [
+              "cap.write"
+            ],
+            "dependencies": [],
+            "estimated_duration_ms": 20,
+            "target_path": "scratch/notes.txt",
+            "effects": [
+              {
+                "type": "write",
+                "path": "scratch/notes.txt",
+                "size_bytes": 5
+              }
+            ]
+          }
+        ],
+        "risk_score": 0.5,
+        "requires_approval": true,
+        "version": 2,
+        "compiled_at": "2026-01-01T00:00:00Z",
+        "compiler_version": "imperium-intent-rules-0.4.0"
+      },
+      "policy": "deny containing password",
+      "expected": {
+        "success_probability": 1,
+        "risk": 0,
+        "duration_ms": 20,
+        "notes": [
+          "Capability cap.write allowed."
+        ],
+        "effects_preview": [
+          {
+            "kind": "write",
+            "path": "scratch/notes.txt",
+            "bytes": 5
           }
         ]
       }

@@ -649,7 +649,6 @@ pub enum EffectPreview {
     },
 }
 type PreviewMake<'a> = Box<dyn FnOnce(String) -> EffectPreview + 'a>;
-type PreviewText<'a> = Box<dyn FnOnce(String) -> String + 'a>;
 
 /// Fetch preview gate: URL validation → policy allowlist (default-deny).
 fn preview_fetch(
@@ -685,63 +684,73 @@ fn preview_fetch(
     }
 }
 
+/// Policy action text for one effect. Write/append carry the payload so
+/// `deny containing` sees it; echo is path-free and carries its message;
+/// everything else sees the path alone. Single source of truth for simulate,
+/// execute and the `policy test` harness.
+pub fn policy_action_text(verb: &str, path: &str, contents: &str) -> String {
+    match verb {
+        "write" | "append" => format!("{path} {contents}"),
+        "echo" => contents.to_string(),
+        _ => path.to_string(),
+    }
+}
+
+/// `action_contents` is the task's payload (the write/append contents). It is
+/// part of the policy action text for those verbs, exactly as at execute time.
 fn preview_effect(
     effect: &Effect,
     capability: &str,
+    action_contents: &str,
     policy: Option<&crate::policy::imp::Policy>,
 ) -> EffectPreview {
-    let (op, path, make, preview_text): (&str, &str, PreviewMake<'_>, PreviewText<'_>) =
-        match effect {
-            Effect::Echo { text } => {
-                // Echo is path-free: policy content rules may still deny it.
-                if let Some(p) = policy {
-                    if let PolicyDecision::Deny { reason, .. } = p.evaluate("echo", "", text) {
-                        return EffectPreview::Denied {
-                            capability: capability.into(),
-                            path: String::new(),
-                            reason: format!("policy: {reason}"),
-                        };
-                    }
+    let (op, path, make): (&str, &str, PreviewMake<'_>) = match effect {
+        Effect::Echo { text } => {
+            // Echo is path-free: policy content rules may still deny it.
+            if let Some(p) = policy {
+                if let PolicyDecision::Deny { reason, .. } = p.evaluate("echo", "", text) {
+                    return EffectPreview::Denied {
+                        capability: capability.into(),
+                        path: String::new(),
+                        reason: format!("policy: {reason}"),
+                    };
                 }
-                return EffectPreview::Echo { text: text.clone() };
             }
-            Effect::Write { path, size_bytes } => (
-                "write",
-                path,
-                Box::new(move |p| EffectPreview::Write {
-                    path: p,
-                    bytes: size_bytes.unwrap_or(0),
-                }),
-                Box::new(|p: String| p),
-            ),
-            Effect::Read { path } => (
-                "read",
-                path,
-                Box::new(move |p| EffectPreview::Read { path: p }),
-                Box::new(|p: String| p),
-            ),
-            Effect::Append { path, size_bytes } => (
-                "append",
-                path,
-                Box::new(move |p| EffectPreview::Append {
-                    path: p,
-                    bytes: size_bytes.unwrap_or(0),
-                }),
-                Box::new(|p: String| p),
-            ),
-            Effect::List { path } => (
-                "list",
-                path,
-                Box::new(move |p| EffectPreview::List { path: p }),
-                Box::new(|p: String| p),
-            ),
-            Effect::Fetch { url } => {
-                // Fetch is handled by its own gate: URL checks → policy
-                // allowlist (default-deny) → grants. Never reaches the
-                // scratch-path machinery below.
-                return preview_fetch(url, capability, policy);
-            }
-        };
+            return EffectPreview::Echo { text: text.clone() };
+        }
+        Effect::Write { path, size_bytes } => (
+            "write",
+            path,
+            Box::new(move |p| EffectPreview::Write {
+                path: p,
+                bytes: size_bytes.unwrap_or(0),
+            }),
+        ),
+        Effect::Read { path } => (
+            "read",
+            path,
+            Box::new(move |p| EffectPreview::Read { path: p }),
+        ),
+        Effect::Append { path, size_bytes } => (
+            "append",
+            path,
+            Box::new(move |p| EffectPreview::Append {
+                path: p,
+                bytes: size_bytes.unwrap_or(0),
+            }),
+        ),
+        Effect::List { path } => (
+            "list",
+            path,
+            Box::new(move |p| EffectPreview::List { path: p }),
+        ),
+        Effect::Fetch { url } => {
+            // Fetch is handled by its own gate: URL checks → policy
+            // allowlist (default-deny) → grants. Never reaches the
+            // scratch-path machinery below.
+            return preview_fetch(url, capability, policy);
+        }
+    };
     let deny = |resolved: Option<String>, reason: String| EffectPreview::Denied {
         capability: capability.into(),
         path: resolved.unwrap_or_else(|| path.to_string()),
@@ -758,8 +767,10 @@ fn preview_effect(
         return deny(Some(resolved), SENSITIVE_DENIED_REASON.into());
     }
     // User policy layer (can only deny more than the host firewall).
+    // Write/append action text is "<resolved path> <contents>" so content
+    // rules see the payload; read/list see the path alone. Mirrors execute.
     if let Some(p) = policy {
-        let text = preview_text(resolved.clone());
+        let text = policy_action_text(op, &resolved, action_contents);
         if let PolicyDecision::Deny { reason, .. } = p.evaluate(op, &resolved, &text) {
             return deny(Some(resolved), format!("policy: {reason}"));
         }
@@ -805,7 +816,7 @@ pub fn dry_run_events_with_policy(
         }
         for effect in &task.effects {
             let capability = task.capabilities.first().cloned().unwrap_or_default();
-            let preview = preview_effect(effect, &capability, policy);
+            let preview = preview_effect(effect, &capability, &task.description, policy);
             let denied = matches!(preview, EffectPreview::Denied { .. });
             let payload = match &preview {
                 EffectPreview::Echo { text } => serde_json::json!({
@@ -912,6 +923,12 @@ pub struct CapabilityToken {
     pub capability: String,
     pub subject: String,
     pub intent_id: String,
+    /// SHA-256 of the intent IR that was approved (signed).
+    #[serde(default)]
+    pub ir_sha256: String,
+    /// SHA-256 of the effective policy in force at approval (signed).
+    #[serde(default)]
+    pub policy_sha256: String,
     pub permissions: Permissions,
     pub nonce: String,
     pub issued_at: i64,
@@ -931,12 +948,46 @@ fn canonical_payload(t: &CapabilityToken) -> String {
         "expires_at": t.expires_at,
         "id": t.id,
         "intent_id": t.intent_id,
+        "ir_sha256": t.ir_sha256,
         "issued_at": t.issued_at,
         "nonce": t.nonce,
         "permissions": { "env": env, "fs": fs, "net": net },
+        "policy_sha256": t.policy_sha256,
         "subject": t.subject,
     })
     .to_string()
+}
+
+/// SHA-256 hex of the intent IR's canonical JSON. Deterministic across
+/// save/load, so any edit between approve and execute changes it. Kernel-local
+/// by design: `web/v0` hashes its own in-memory IR and only compares tokens it
+/// issued itself.
+pub fn intent_digest(ir: &IntentIR) -> String {
+    // Never fall back to a default: a constant digest would make every
+    // approval match every intent.
+    let text = serde_json::to_string(ir).expect("IntentIR is always serializable");
+    hex_sha256(text.as_bytes())
+}
+
+/// SHA-256 hex of the effective policy: canonical rule text in file order.
+/// Comments, blank lines and formatting are not part of it, and no policy
+/// digests like an empty one because they behave the same.
+pub fn policy_digest(policy: Option<&crate::policy::imp::Policy>) -> String {
+    let text = match policy {
+        Some(p) => p
+            .rules
+            .iter()
+            .map(|r| r.canonical())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => String::new(),
+    };
+    hex_sha256(text.as_bytes())
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
 }
 
 pub fn sign_token(token: &CapabilityToken, secret: &str) -> String {
@@ -945,24 +996,31 @@ pub fn sign_token(token: &CapabilityToken, secret: &str) -> String {
     hex::encode(mac.finalize().into_bytes())
 }
 
-pub fn issue_token(
-    capability: &str,
-    subject: &str,
-    intent_id: &str,
-    permissions: Permissions,
-    now_ms: i64,
-    ttl_ms: i64,
-    secret: &str,
-) -> CapabilityToken {
+/// Inputs to token issuance. A struct rather than nine positional arguments;
+/// mirrors the `issueToken(input)` shape in `web/v0`.
+pub struct TokenDraft<'a> {
+    pub capability: &'a str,
+    pub subject: &'a str,
+    pub intent_id: &'a str,
+    pub ir_sha256: &'a str,
+    pub policy_sha256: &'a str,
+    pub permissions: Permissions,
+    pub now_ms: i64,
+    pub ttl_ms: i64,
+}
+
+pub fn issue_token(draft: TokenDraft<'_>, secret: &str) -> CapabilityToken {
     let mut token = CapabilityToken {
         id: uuid::Uuid::new_v4().to_string(),
-        capability: capability.into(),
-        subject: subject.into(),
-        intent_id: intent_id.into(),
-        permissions,
+        capability: draft.capability.into(),
+        subject: draft.subject.into(),
+        intent_id: draft.intent_id.into(),
+        ir_sha256: draft.ir_sha256.into(),
+        policy_sha256: draft.policy_sha256.into(),
+        permissions: draft.permissions,
         nonce: uuid::Uuid::new_v4().to_string(),
-        issued_at: now_ms,
-        expires_at: now_ms + ttl_ms,
+        issued_at: draft.now_ms,
+        expires_at: draft.now_ms + draft.ttl_ms,
         signature: String::new(),
     };
     token.signature = sign_token(&token, secret);
@@ -1538,6 +1596,44 @@ mod tests {
     }
 
     #[test]
+    fn dry_run_applies_content_rules_to_write_and_append_contents() {
+        let (policy, issues) =
+            crate::policy::imp::parse_policy_lenient("deny containing password\n");
+        assert!(issues.is_empty());
+        // Write: the contents are part of the policy action text.
+        let write = compile_rules("Write file notes.txt with contents password123").unwrap();
+        let sim = dry_run_with_policy(&write, Some(&policy));
+        assert_eq!(sim.success_probability, 0.0);
+        assert!(
+            matches!(
+                &sim.effects_preview[0],
+                EffectPreview::Denied { capability, path, reason }
+                    if capability == WRITE_CAP
+                        && path == "scratch/notes.txt"
+                        && reason == "policy: deny containing password"
+            ),
+            "expected content denial, got {:?}",
+            sim.effects_preview
+        );
+        // Append: same rule, same treatment.
+        let append = compile_rules("Append file log.txt with contents password123").unwrap();
+        let sim = dry_run_with_policy(&append, Some(&policy));
+        assert_eq!(sim.success_probability, 0.0);
+        assert!(matches!(
+            &sim.effects_preview[0],
+            EffectPreview::Denied { capability, .. } if capability == APPEND_CAP
+        ));
+        // Contents that do not match the rule still preview as allowed.
+        let allowed = compile_rules("Write file notes.txt with contents hello").unwrap();
+        let sim = dry_run_with_policy(&allowed, Some(&policy));
+        assert_eq!(sim.success_probability, 1.0);
+        assert!(matches!(
+            &sim.effects_preview[0],
+            EffectPreview::Write { path, bytes } if path == "scratch/notes.txt" && *bytes == 5
+        ));
+    }
+
+    #[test]
     fn fetch_url_validation() {
         assert_eq!(
             fetch_url_host("https://api.github.com/repos/x").unwrap(),
@@ -1645,16 +1741,20 @@ mod tests {
         ));
         // Net floor: non-http capabilities can never carry net permissions.
         let token = issue_token(
-            ECHO_CAP,
-            "cli",
-            "i",
-            Permissions {
-                fs: vec![],
-                net: vec!["api.github.com".into()],
-                env: vec![],
+            TokenDraft {
+                capability: ECHO_CAP,
+                subject: "cli",
+                intent_id: "i",
+                ir_sha256: "ir-digest",
+                policy_sha256: "policy-digest",
+                permissions: Permissions {
+                    fs: vec![],
+                    net: vec!["api.github.com".into()],
+                    env: vec![],
+                },
+                now_ms: 0,
+                ttl_ms: 1_000,
             },
-            0,
-            1_000,
             "s",
         );
         assert_eq!(
@@ -1898,12 +1998,16 @@ mod tests {
         let secret = "s";
         let now = 1_000_000;
         let token = issue_token(
-            ECHO_CAP,
-            "cli",
-            "intent-1",
-            Permissions::empty(),
-            now,
-            60_000,
+            TokenDraft {
+                capability: ECHO_CAP,
+                subject: "cli",
+                intent_id: "intent-1",
+                ir_sha256: "ir-digest",
+                policy_sha256: "policy-digest",
+                permissions: Permissions::empty(),
+                now_ms: now,
+                ttl_ms: 60_000,
+            },
             secret,
         );
         let seen = HashSet::new();

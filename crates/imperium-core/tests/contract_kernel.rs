@@ -100,6 +100,8 @@ fn token_signatures_match_reference() {
             capability: claims["capability"].as_str().unwrap().into(),
             subject: claims["subject"].as_str().unwrap().into(),
             intent_id: claims["intent_id"].as_str().unwrap().into(),
+            ir_sha256: claims["ir_sha256"].as_str().unwrap().into(),
+            policy_sha256: claims["policy_sha256"].as_str().unwrap().into(),
             permissions: Permissions {
                 fs: claims["permissions"]["fs"]
                     .as_array()
@@ -130,6 +132,24 @@ fn token_signatures_match_reference() {
             sig,
             case["signature_hex"].as_str().unwrap(),
             "canonical payload signature diverged from TS reference"
+        );
+    }
+}
+
+#[test]
+fn policy_digests_match_reference() {
+    let fx = fixtures();
+    for case in fx["policy_digest_cases"].as_array().unwrap() {
+        let policy = case["policy"].as_str().map(|text| {
+            let (p, issues) = imp::parse_policy_lenient(text);
+            assert!(issues.is_empty(), "fixture policy must parse");
+            p
+        });
+        assert_eq!(
+            policy_digest(policy.as_ref()),
+            case["digest"].as_str().unwrap(),
+            "case {}",
+            case["name"]
         );
     }
 }

@@ -24,7 +24,8 @@ js-kernel:
   stage: test
   image: node:22-bookworm
   script:
-    - cd web/v0 && node --experimental-strip-types --test src/*.test.ts
+    - (cd web/v0 && node --experimental-strip-types --test src/*.test.ts)
+    - (cd web/workbench && node --test)
 
 rust-gate:
   stage: test

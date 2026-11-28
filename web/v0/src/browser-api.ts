@@ -19,7 +19,11 @@ export {
   FETCH_NO_ALLOW_RULE,
 } from "./compiler.ts";
 export { localPropose } from "./propose.ts";
-export { simulateStatic } from "./simulate.ts";
+export {
+  simulateStatic,
+  evaluateExecutePolicy,
+  hostVerb,
+} from "./simulate.ts";
 export {
   issueToken,
   verifyToken,
@@ -27,10 +31,12 @@ export {
   grantForCapability,
 } from "./token.ts";
 export { foldEvents } from "./replay.ts";
+export { intentDigest, policyDigest } from "./digest.ts";
 export {
   parsePolicyLenient,
   lintPolicy,
   evaluate,
+  requiresApproval,
 } from "./policy.ts";
 export { runGuest, rightsFromToken } from "./wasm-host.ts";
 export type { Policy } from "./policy.ts";

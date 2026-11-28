@@ -11,7 +11,13 @@ env:
   RUST_BACKTRACE: 1
   CARGO_TERM_COLOR: always
 
-# The product gate is `just v0` plus clippy on workspace members.
+# The product gate is `just v0` plus clippy on workspace members, and CI runs
+# that gate verbatim so it cannot drift from the local one: earlier CI ran only
+# `cargo test -p imperium-core --lib`, which skipped the contract and property
+# suites (kernel parity with web/v0) and four of the gate scripts.
+# This is the only workflow that runs the gate. There is no path-filtered
+# mirror any more: v0.yaml re-ran the same clippy/cargo/script steps on kernel
+# PRs and only doubled runner minutes.
 # Do not add frontend / daemon / nextest-workspace / Sigstore jobs here.
 # Those surfaces are not workspace members.
 
@@ -28,15 +34,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: TypeScript reference kernel
-        run: node --experimental-strip-types --test src/*.test.ts
-        working-directory: web/v0
+      - uses: extractions/setup-just@v2
       - name: Clippy (workspace members only)
         run: cargo clippy -p imperium-core -p imperium-store -p imperium-cli --all-targets -- -D warnings
-      - name: Rust tests
-        run: |
-          cargo test -p imperium-core --lib
-          cargo test -p imperium-store
-          cargo test -p imperium-cli
-      - name: CLI smoke
-        run: bash scripts/v0-smoke.sh
+      - name: Full gate (just v0)
+        run: just v0

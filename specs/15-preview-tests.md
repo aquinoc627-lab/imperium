@@ -48,6 +48,7 @@ evaluates each against the current policy and prints pass/fail.
 [
   {"verb": "read",  "path": "secrets.json",    "expect": "allow"},
   {"verb": "write", "path": "notes.txt",       "expect": "deny"},
+  {"verb": "write", "path": "notes.txt", "contents": "api_key=1", "expect": "deny"},
   {"verb": "fetch", "path": "https://example.com", "expect": "allow"},
   {"verb": "write", "path": "system.conf", "expect": "require_approval"}
 ]
@@ -58,15 +59,20 @@ Each entry has:
 - `path` — a path pattern (simple substring match against the resolved host /
   resource)
 - `expect` — one of `allow`, `deny`, `require_approval`
+- `contents` — optional payload for `write`/`append` entries. The action text
+  becomes `"<resolved path> <contents>"`, the same string execution evaluates,
+  so `deny containing` rules can be tested. Ignored for other verbs.
 - `text` — optional free-form description (shown in output)
 
 **CLI behaviour:**
 1. Load `.imperium/policy.imp` (or built-in defaults).
-2. For each test entry, evaluate `policy.evaluate(&verb, &resolved_host, &path)`.
+2. For each test entry, evaluate `policy.evaluate(&verb, &resolved, &action_text)`
+   where `action_text` is the path for `read`/`list`, the URL for `fetch`, and
+   `"<path> <contents>"` for `write`/`append` when `contents` is set.
 3. Compare the resulting `PolicyDecision` kind (`Allow`/`Deny`/`RequireApproval`)
    against `expect`.
 4. Print one line per test: `PASS verb path` or `FAIL verb path (expected X,
-   got Y)`.
+   got Y)`, with `(contents "…")` appended when the entry sets `contents`.
 5. Exit 0 if all pass, exit 1 if any fail.
 
 **Pure & fixture-able:** The policy evaluator is pure; the test harness can be

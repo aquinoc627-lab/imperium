@@ -21,6 +21,8 @@ test("echo loop: compile → simulate → token → wasm → fold", async () => 
       capability: "cap.echo",
       subject: "tester",
       intent_id: compiled.ir.id,
+      ir_sha256: "ir-digest",
+      policy_sha256: "policy-digest",
       permissions: grantForCapability("cap.echo"),
       expires_at: now + 60_000,
     },

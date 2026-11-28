@@ -77,15 +77,24 @@ runners, so macOS artifacts still come from the local publish path.
 jobs, tag gating, and `bash -n` on every embedded script) and runs in the
 gate.
 
-Without `just`:
+GitHub Actions runs `just v0` verbatim (plus clippy), so CI and the local gate
+cannot drift. Without `just`, the same steps are:
 
 ```bash
 cd web/v0 && node --experimental-strip-types --test src/*.test.ts
-cargo test -p imperium-core --lib
+(cd web/workbench && node --test)
+cargo test -p imperium-core
 cargo test -p imperium-store
 cargo test -p imperium-cli
 bash scripts/v0-smoke.sh
+bash scripts/test-release.sh
+bash scripts/test-mcp-clients.sh
+bash scripts/test-ci-governance.sh
+bash scripts/test-gitlab-ci.sh
 ```
+
+`cargo test -p imperium-core` must stay unqualified: `--lib` skips the contract
+and property suites that pin kernel parity with `web/v0`.
 
 ## Manual CLI
 

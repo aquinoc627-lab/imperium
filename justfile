@@ -6,7 +6,7 @@ help:
 	@just --list
 
 # One-shot after clone. Requires Node 22+ and Rust stable.
-v0: test-v0-js test-v0-rust
+v0: test-v0-js test-workbench test-v0-rust
 	bash scripts/v0-smoke.sh
 	bash scripts/test-release.sh
 	bash scripts/test-mcp-clients.sh
@@ -18,6 +18,10 @@ v0: test-v0-js test-v0-rust
 test-v0-js:
 	cd web/v0 && node --experimental-strip-types --test src/*.test.ts
 
+# Browser workbench wiring, headless (DOM stub, no install).
+test-workbench:
+	cd web/workbench && node --test
+
 test-v0-rust:
 	cargo test -p imperium-core
 	cargo test -p imperium-store
@@ -27,7 +31,7 @@ test-v0-rust:
 assemble-guest:
 	node scripts/assemble-guest.mjs
 
-test-v0: test-v0-js test-v0-rust
+test-v0: test-v0-js test-workbench test-v0-rust
 	bash scripts/v0-smoke.sh
 
 # --- Build ---

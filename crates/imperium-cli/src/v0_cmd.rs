@@ -602,6 +602,9 @@ impl V0Home {
             .all(|e| { e.payload.get("dry_run") == Some(&serde_json::value::Value::Bool(true)) }));
         rec.simulation = Some(sim.clone());
         rec.status = IntentStatus::Simulated;
+        // The dry run records the bytes it previewed, so approval can refuse a
+        // simulation that no longer describes the intent.
+        let ir_sha256 = intent_digest(&rec.ir);
         Self::append(
             &mut rec,
             "IntentSimulated",
@@ -611,6 +614,7 @@ impl V0Home {
                 "duration_ms": sim.duration_ms,
                 "notes": sim.notes,
                 "effects_preview": sim.effects_preview,
+                "ir_sha256": ir_sha256,
             }),
         );
         self.save(&rec)?;
@@ -626,14 +630,22 @@ impl V0Home {
             .cloned()
             .unwrap_or_else(|| ECHO_CAP.into());
         let declared = self.declared_grant(&cap)?;
+        // The approval binds what is being approved: these bytes and this
+        // policy. Both digests are covered by the token signature.
+        let ir_sha256 = intent_digest(&rec.ir);
+        let policy_sha256 = policy_digest(self.load_policy()?.as_ref());
         let now = now_ms();
         let token = issue_token(
-            &cap,
-            "cli",
-            &rec.ir.id.to_string(),
-            declared,
-            now,
-            15 * 60 * 1000,
+            TokenDraft {
+                capability: &cap,
+                subject: "cli",
+                intent_id: &rec.ir.id.to_string(),
+                ir_sha256: &ir_sha256,
+                policy_sha256: &policy_sha256,
+                permissions: declared,
+                now_ms: now,
+                ttl_ms: 15 * 60 * 1000,
+            },
             &self.secret()?,
         );
         Ok(StoredToken {
@@ -670,9 +682,28 @@ impl V0Home {
                 }
             );
         }
+        // Approval must rest on a dry run of these exact bytes. The digest of
+        // the IR the simulation previewed is recorded on IntentSimulated; an
+        // edit since then (or a simulation that predates binding) makes the
+        // dry run stale, so refuse rather than approve something unreviewed.
+        let ir_sha256 = intent_digest(&rec.ir);
+        let simulated_ir = rec
+            .events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "IntentSimulated")
+            .and_then(|e| e.payload.get("ir_sha256"))
+            .and_then(|v| v.as_str());
+        match simulated_ir {
+            Some(digest) if digest == ir_sha256 => {}
+            Some(_) => bail!("Intent modified since simulation; re-simulate before approval."),
+            None => bail!("This simulation predates intent binding; re-simulate before approval."),
+        }
         let policy_required = self.policy_requires_approval(&rec)?;
         let issued = self.issue_token_for(&rec)?;
         let token_id = issued.token.id.clone();
+        let ir_sha256 = issued.token.ir_sha256.clone();
+        let policy_sha256 = issued.token.policy_sha256.clone();
         let fingerprint = issued.token.signature.chars().take(12).collect::<String>();
         let risk = rec.ir.risk_score;
         rec.status = IntentStatus::Approved;
@@ -685,6 +716,9 @@ impl V0Home {
         if policy_required {
             payload["policy_approval"] = serde_json::json!(true);
         }
+        // Audit trail: what the approval was bound to, in cleartext.
+        payload["ir_sha256"] = serde_json::json!(ir_sha256);
+        payload["policy_sha256"] = serde_json::json!(policy_sha256);
         Self::append(&mut rec, "IntentApproved", payload);
         Self::append(
             &mut rec,
@@ -838,11 +872,62 @@ impl V0Home {
             Self::append(rec, "TaskFailed", serde_json::json!({"reason": reason}));
             anyhow!(reason.to_string())
         };
+        // Approval binding: the signed token names the intent bytes and the
+        // policy in force at approval. If either changed since — an edit, a
+        // migration, a policy tune — the approval no longer describes what
+        // would run, so refuse and require a fresh approve.
+        if stored.token.ir_sha256.is_empty() || stored.token.policy_sha256.is_empty() {
+            let e = fail(&mut rec, "token predates approval binding");
+            self.save(&rec)?;
+            return Err(e);
+        }
+        if stored.token.ir_sha256 != intent_digest(&rec.ir) {
+            let e = fail(&mut rec, "intent modified since approval");
+            self.save(&rec)?;
+            return Err(e);
+        }
+        if stored.token.policy_sha256 != policy_digest(self.load_policy()?.as_ref()) {
+            let e = fail(&mut rec, "policy modified since approval");
+            self.save(&rec)?;
+            return Err(e);
+        }
         let output = if shadow && cap == HTTP_CAP {
             let e = fail(&mut rec, "fetch cannot run in shadow mode");
             self.save(&rec)?;
             return Err(e);
         } else if cap == ECHO_CAP {
+            // Echo is path-free but still carries a payload, so content rules
+            // must see it here too: otherwise a rule that blocked the dry run
+            // can be bypassed once the intent is approved.
+            let policy = self.load_policy()?;
+            if let Some(p) = policy.as_ref() {
+                let action_text = policy_action_text("echo", "", &task_desc);
+                let decision = p.evaluate("echo", "", &action_text);
+                let reason = match &decision {
+                    imp::PolicyDecision::Deny { reason, .. } => Some(format!("policy: {reason}")),
+                    _ => None,
+                };
+                Self::append(
+                    &mut rec,
+                    "PolicyEvaluated",
+                    serde_json::json!({
+                        "verb": "echo",
+                        "path": "",
+                        "decision": decision.kind(),
+                        "rule": match &decision {
+                            imp::PolicyDecision::Allow { rule } => (*rule).map(|r| serde_json::json!(r)),
+                            imp::PolicyDecision::RequireApproval { rule } => Some(serde_json::json!(rule)),
+                            imp::PolicyDecision::Deny { rule, .. } => Some(serde_json::json!(rule)),
+                        },
+                        "reason": reason,
+                    }),
+                );
+                if let Some(reason) = reason {
+                    let e = fail(&mut rec, &reason);
+                    self.save(&rec)?;
+                    return Err(e);
+                }
+            }
             task_desc.clone()
         } else if cap == HTTP_CAP {
             // --- Fetch gate: URL checks → token net → policy (default-deny).
@@ -937,11 +1022,7 @@ impl V0Home {
             // User policy layer, audited: every fs action records its decision.
             let policy = self.load_policy()?;
             if let Some(p) = policy.as_ref() {
-                let action_text = if cap == WRITE_CAP || cap == APPEND_CAP {
-                    format!("{path} {task_desc}")
-                } else {
-                    path.clone()
-                };
+                let action_text = policy_action_text(host_verb(&cap), &path, &task_desc);
                 let decision = p.evaluate(host_verb(&cap), &path, &action_text);
                 let reason = match &decision {
                     imp::PolicyDecision::Deny { reason, .. } => Some(format!("policy: {reason}")),
@@ -1591,13 +1672,13 @@ mod tests {
     fn fetch_denied_at_execute_when_policy_tightens() {
         let home = tmp_home();
         allow_fetch_host(&home, "api.example.com");
-        // Simulate + approve while allowed...
+        // Dry-run while allowed, then tighten before approving: the token
+        // binds that policy, so execution-time evaluation is what refuses.
         write_policy(&home, "allow fetch to api.example.com\n");
         let id = compile_fetch(&home, "https://api.example.com/x");
         home.simulate_opts(&id, None).unwrap();
-        home.approve(&id).unwrap();
-        // ...then deny: execution-time enforcement is independent.
         write_policy(&home, "deny fetch matching *.example.com\n");
+        home.approve(&id).unwrap();
         assert!(home
             .execute_with_transport(&id, &FakeTransport("x"))
             .is_err());
@@ -1944,14 +2025,14 @@ mod tests {
         let home = tmp_home();
         fs::create_dir_all(home.root.join("scratch")).unwrap();
         fs::write(home.root.join("scratch/ok.txt"), "x").unwrap();
-        // Simulate + approve under a permissive policy...
+        // Dry-run under a permissive policy, then tighten before approving:
+        // approval binds the policy it sees, and execution re-evaluates it.
         write_policy(&home, "deny read matching *.zzz\n");
         let r = home.compile("Read file ok.txt", false).unwrap();
         let id = r.ir.id.to_string();
         home.simulate_opts(&id, None).unwrap();
-        home.approve(&id).unwrap();
-        // ...then tighten it: execution-time enforcement is independent.
         write_policy(&home, "deny read matching *.txt\n");
+        home.approve(&id).unwrap();
         assert!(home.execute(&id).is_err());
         let rec = home.load(&id).unwrap();
         let ev = rec
@@ -1964,6 +2045,177 @@ mod tests {
             ev.payload["reason"],
             serde_json::json!(Some("policy: deny read matching *.txt"))
         );
+    }
+
+    #[test]
+    fn echo_content_rule_applies_at_execute() {
+        let home = tmp_home();
+        // Dry-run under a permissive policy, then tighten before approving.
+        write_policy(&home, "deny containing zzz\n");
+        let r = home.compile("Echo this message: ping", false).unwrap();
+        let id = r.ir.id.to_string();
+        home.simulate_opts(&id, None).unwrap();
+        write_policy(&home, "deny containing ping\n");
+        home.approve(&id).unwrap();
+        let err = home.execute(&id).unwrap_err().to_string();
+        assert!(err.contains("policy: deny containing ping"), "{err}");
+        let rec = home.load(&id).unwrap();
+        assert!(rec.output.is_none(), "denied echo must not produce output");
+        assert_eq!(rec.status, IntentStatus::Failed);
+        let ev = rec
+            .events
+            .iter()
+            .find(|e| e.kind == "PolicyEvaluated")
+            .expect("PolicyEvaluated event");
+        assert_eq!(ev.payload["verb"], serde_json::json!("echo"));
+        assert_eq!(ev.payload["path"], serde_json::json!(""));
+        assert_eq!(ev.payload["decision"], serde_json::json!("deny"));
+        assert_eq!(
+            ev.payload["reason"],
+            serde_json::json!(Some("policy: deny containing ping"))
+        );
+    }
+
+    #[test]
+    fn echo_without_policy_executes_without_a_decision_event() {
+        let home = tmp_home();
+        let rec = home.compile("Echo this message: ping", false).unwrap();
+        let id = rec.ir.id.to_string();
+        home.simulate_opts(&id, None).unwrap();
+        let rec = home.execute(&id).unwrap();
+        assert_eq!(rec.output.as_deref(), Some("ping"));
+        assert!(rec.events.iter().all(|e| e.kind != "PolicyEvaluated"));
+    }
+
+    #[test]
+    fn approve_refuses_a_stale_simulation() {
+        let home = tmp_home();
+        let rec = home
+            .compile("Write file notes.txt with contents hello", false)
+            .unwrap();
+        let id = rec.ir.id.to_string();
+        home.simulate_opts(&id, None).unwrap();
+        // Edit the bytes after the dry run, before approving: the stored
+        // simulation no longer describes what would run.
+        let mut edited = home.load(&id).unwrap();
+        edited.ir.tasks[0].description = "hello and more".into();
+        home.save(&edited).unwrap();
+        let err = home.approve(&id).unwrap_err().to_string();
+        assert!(err.contains("modified since simulation"), "{err}");
+        assert_eq!(home.load(&id).unwrap().status, IntentStatus::Simulated);
+        // Re-simulating the edited bytes restores the path to approval, and
+        // what executes is what was previewed.
+        home.simulate_opts(&id, None).unwrap();
+        home.approve(&id).unwrap();
+        home.execute(&id).unwrap();
+        assert_eq!(
+            fs::read_to_string(home.root.join("scratch/notes.txt")).unwrap(),
+            "hello and more"
+        );
+    }
+
+    #[test]
+    fn approve_refuses_a_simulation_without_a_digest() {
+        let home = tmp_home();
+        let rec = home.compile("Echo this message: ping", false).unwrap();
+        let id = rec.ir.id.to_string();
+        home.simulate_opts(&id, None).unwrap();
+        // Strip the digest, as a simulation recorded before this binding would.
+        let mut rec = home.load(&id).unwrap();
+        for event in rec.events.iter_mut() {
+            if event.kind == "IntentSimulated" {
+                event.payload.as_object_mut().unwrap().remove("ir_sha256");
+            }
+        }
+        home.save(&rec).unwrap();
+        let err = home.approve(&id).unwrap_err().to_string();
+        assert!(err.contains("predates intent binding"), "{err}");
+    }
+
+    #[test]
+    fn intent_edit_after_approval_is_caught() {
+        let home = tmp_home();
+        let rec = home
+            .compile("Write file notes.txt with contents hello", false)
+            .unwrap();
+        let id = rec.ir.id.to_string();
+        home.simulate_opts(&id, None).unwrap();
+        home.approve(&id).unwrap();
+        // Anything that rewrites the stored IR after approval — a hand edit,
+        // a migration, a new schema default — must not execute under the old
+        // approval.
+        let mut edited = home.load(&id).unwrap();
+        edited.ir.tasks[0].description = "hello and more".into();
+        home.save(&edited).unwrap();
+        let err = home.execute(&id).unwrap_err().to_string();
+        assert!(err.contains("intent modified since approval"), "{err}");
+        let rec = home.load(&id).unwrap();
+        assert_eq!(rec.status, IntentStatus::Failed);
+        assert!(rec.output.is_none());
+        assert!(!home.root.join("scratch/notes.txt").exists());
+        assert!(
+            rec.events.iter().any(|e| e.kind == "TaskFailed"
+                && e.payload["reason"] == serde_json::json!("intent modified since approval")),
+            "the binding failure must be audited"
+        );
+    }
+
+    #[test]
+    fn policy_edit_after_approval_is_caught() {
+        let home = tmp_home();
+        write_policy(&home, "deny read matching *.zzz\n");
+        fs::create_dir_all(home.root.join("scratch")).unwrap();
+        fs::write(home.root.join("scratch/ok.txt"), "x").unwrap();
+        let r = home.compile("Read file ok.txt", false).unwrap();
+        let id = r.ir.id.to_string();
+        home.simulate_opts(&id, None).unwrap();
+        home.approve(&id).unwrap();
+        // A policy tune after approval invalidates it: re-approve to run.
+        write_policy(&home, "deny read matching *.zzz\nrequire approval read\n");
+        let err = home.execute(&id).unwrap_err().to_string();
+        assert!(err.contains("policy modified since approval"), "{err}");
+        let rec = home.load(&id).unwrap();
+        assert_eq!(rec.status, IntentStatus::Failed);
+        assert!(rec.output.is_none());
+    }
+
+    #[test]
+    fn cosmetic_policy_edits_keep_the_approval_valid() {
+        let home = tmp_home();
+        write_policy(&home, "deny read matching *.key\n");
+        let r = home.compile("Echo this message: ping", false).unwrap();
+        let id = r.ir.id.to_string();
+        home.simulate_opts(&id, None).unwrap();
+        home.approve(&id).unwrap();
+        // Comments and blank lines are not part of the digest: no re-approve.
+        write_policy(&home, "# reviewed 2026-11\n\ndeny read matching *.key\n");
+        assert!(home.execute(&id).is_ok());
+    }
+
+    #[test]
+    fn approval_records_the_digests_it_bound() {
+        let home = tmp_home();
+        write_policy(&home, "deny read matching *.key\n");
+        let r = home.compile("Echo this message: ping", false).unwrap();
+        let id = r.ir.id.to_string();
+        home.simulate_opts(&id, None).unwrap();
+        let rec = home.approve(&id).unwrap();
+        let approved = rec
+            .events
+            .iter()
+            .find(|e| e.kind == "IntentApproved")
+            .unwrap();
+        let ir = approved.payload["ir_sha256"].as_str().unwrap();
+        let policy = approved.payload["policy_sha256"].as_str().unwrap();
+        assert_eq!(ir.len(), 64, "sha256 hex");
+        assert_eq!(policy.len(), 64, "sha256 hex");
+        assert_eq!(ir, intent_digest(&rec.ir));
+        let (parsed, issues) = imp::parse_policy_lenient("deny read matching *.key\n");
+        assert!(issues.is_empty());
+        assert_eq!(policy, policy_digest(Some(&parsed)));
+        // The token carries the same binding, under its signature.
+        assert_eq!(rec.token.as_ref().unwrap().token.ir_sha256, ir);
+        assert_eq!(rec.token.as_ref().unwrap().token.policy_sha256, policy);
     }
 
     #[test]

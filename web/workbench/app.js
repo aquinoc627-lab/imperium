@@ -9,6 +9,11 @@ import {
   foldEvents,
   parsePolicyLenient,
   lintPolicy,
+  requiresApproval,
+  evaluateExecutePolicy,
+  hostVerb,
+  intentDigest,
+  policyDigest,
   runGuest,
   rightsFromToken,
   extractEchoText,
@@ -144,11 +149,17 @@ async function approve(id, options = {}) {
   }
   const capability = state.intent.ir.tasks[0]?.capabilities[0] ?? "";
   const grant = grantForCapability(capability);
+  // The approval binds the bytes and the policy it was granted under: both
+  // digests are inside the HMAC, so an edit since then cannot verify.
+  const ir_sha256 = await intentDigest(state.intent.ir);
+  const policy_sha256 = await policyDigest(parsePolicyFromUi().policy);
   const token = await issueToken(
     {
       capability,
       subject: SUBJECT,
       intent_id: id,
+      ir_sha256,
+      policy_sha256,
       permissions: grant,
       expires_at: Date.now() + 15 * 60 * 1000,
     },
@@ -247,8 +258,26 @@ async function execute(id, shadow = false) {
   const state = intents.get(id);
   if (!state) return { ok: false, error: "Intent not found." };
 
+  // Re-read the session policy on every run: the CLI loads policy.imp per
+  // execution and fails closed when it cannot parse it. The simulate-time
+  // decision is never trusted here.
+  const parsed = parsePolicyFromUi();
+  if (parsed.issues.length > 0) {
+    const issue = parsed.issues[0];
+    return {
+      ok: false,
+      error: `Policy unloadable (fail-closed): line ${issue.line}: ${issue.message}`,
+    };
+  }
+  const policyVerb = hostVerb(state.intent.ir.tasks[0]?.capabilities[0] ?? "");
+
   if (!state.rawToken || !state.intent.token) {
     if (!state.intent.ir.requires_approval) {
+      // `require approval <verb>` blocks the audited auto-approve path, as in
+      // the CLI's execute gate.
+      if (requiresApproval(parsed.policy, policyVerb)) {
+        return { ok: false, error: "Execute without approve is rejected." };
+      }
       if (!state.intent.simulation) {
         const sim = simulate(id);
         if (!sim.ok) return sim;
@@ -292,6 +321,26 @@ async function execute(id, shadow = false) {
   if (!shadow) seenNonces.add(state.rawToken.nonce);
   pushEvent(id, "TaskStarted", { capability: state.rawToken.capability, shadow });
 
+  // Approval binding: the token names the IR and the policy it was approved
+  // under. If either changed, the approval no longer describes what would run.
+  const bindingFailure =
+    !state.rawToken.ir_sha256 || !state.rawToken.policy_sha256
+      ? "token predates approval binding"
+      : state.rawToken.ir_sha256 !== (await intentDigest(state.intent.ir))
+        ? "intent modified since approval"
+        : state.rawToken.policy_sha256 !== (await policyDigest(parsed.policy))
+          ? "policy modified since approval"
+          : null;
+  if (bindingFailure) {
+    if (shadow) {
+      pushEvent(id, "TaskFailed", { shadow: true, reason: bindingFailure });
+      return { ok: false, error: bindingFailure };
+    }
+    state.intent.status = "failed";
+    pushEvent(id, "TaskFailed", { reason: bindingFailure });
+    return { ok: false, error: bindingFailure };
+  }
+
   const op = guestOp(state.intent, state.rawToken.capability, shadow);
   if (!op) {
     const reason = "Unsupported or malformed task for capability.";
@@ -302,6 +351,37 @@ async function execute(id, shadow = false) {
     state.intent.status = "failed";
     pushEvent(id, "TaskFailed", { reason });
     return { ok: false, error: reason };
+  }
+
+  // Execute-time policy gate: evaluate the effect about to run, not the
+  // preview. Shadow runs are checked against the real (unshadowed) path and
+  // the task payload, exactly as the CLI does.
+  const policyTarget = guestOp(state.intent, state.rawToken.capability, false);
+  const gate = evaluateExecutePolicy(
+    parsed.policy,
+    state.rawToken.capability,
+    policyTarget?.path ?? op.path,
+    state.intent.ir.tasks[0]?.description ?? "",
+  );
+  const denyReason =
+    gate.decision.kind === "deny" ? `policy: ${gate.decision.reason}` : null;
+  if (parsed.policy.rules.length > 0) {
+    pushEvent(id, "PolicyEvaluated", {
+      verb: gate.verb,
+      path: gate.path,
+      decision: gate.decision.kind,
+      rule: gate.decision.rule ?? null,
+      reason: denyReason,
+    });
+  }
+  if (denyReason) {
+    if (shadow) {
+      pushEvent(id, "TaskFailed", { shadow: true, reason: denyReason });
+      return { ok: false, error: denyReason };
+    }
+    state.intent.status = "failed";
+    pushEvent(id, "TaskFailed", { reason: denyReason });
+    return { ok: false, error: denyReason };
   }
 
   try {

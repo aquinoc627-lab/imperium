@@ -9,6 +9,13 @@ export interface TokenClaims {
   capability: string;
   subject: string;
   intent_id: string;
+  /**
+   * SHA-256 of the approved intent IR. Kernel-local by design: this reference
+   * hashes its own in-memory IR and only compares tokens it issued itself.
+   */
+  ir_sha256: string;
+  /** SHA-256 of the effective policy in force at approval. */
+  policy_sha256: string;
   permissions: Permissions;
   nonce: string;
   issued_at: number;
@@ -84,6 +91,7 @@ export function canonicalPayload(claims: TokenClaims): string {
     expires_at: claims.expires_at,
     id: claims.id,
     intent_id: claims.intent_id,
+    ir_sha256: claims.ir_sha256,
     issued_at: claims.issued_at,
     nonce: claims.nonce,
     permissions: {
@@ -91,6 +99,7 @@ export function canonicalPayload(claims: TokenClaims): string {
       fs: [...claims.permissions.fs].sort(),
       net: [...claims.permissions.net].sort(),
     },
+    policy_sha256: claims.policy_sha256,
     subject: claims.subject,
   });
 }
@@ -134,6 +143,8 @@ export async function issueToken(
     capability: input.capability,
     subject: input.subject,
     intent_id: input.intent_id,
+    ir_sha256: input.ir_sha256,
+    policy_sha256: input.policy_sha256,
     permissions: {
       fs: [...input.permissions.fs],
       net: [...input.permissions.net],

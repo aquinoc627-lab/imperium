@@ -7,6 +7,7 @@ help:
 
 # One-shot after clone. Requires Node 22+ and rustup (compiler pinned in rust-toolchain.toml).
 v0: test-v0-js test-workbench test-v0-rust
+	bash scripts/test-toolchain-pin.sh
 	bash scripts/v0-smoke.sh
 	bash scripts/test-release.sh
 	bash scripts/test-mcp-clients.sh

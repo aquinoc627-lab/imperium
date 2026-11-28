@@ -87,6 +87,7 @@ cd web/v0 && node --experimental-strip-types --test src/*.test.ts
 cargo test -p imperium-core
 cargo test -p imperium-store
 cargo test -p imperium-cli
+bash scripts/test-toolchain-pin.sh
 bash scripts/v0-smoke.sh
 bash scripts/test-release.sh
 bash scripts/test-mcp-clients.sh

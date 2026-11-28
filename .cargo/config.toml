@@ -1,0 +1,8 @@
+# Cargo's manifest lints (unused dependencies, missing lints inheritance, ...)
+# are warnings by default, and `cargo clippy -- -D warnings` is a rustc flag
+# that never reaches them. Deny every cargo lint warning here so manifest
+# hygiene fails the gate instead of printing: `[workspace.lints.cargo]` can
+# deny unused_dependencies, but it cannot deny missing_lints_inheritance — a
+# package that drops `[lints] workspace = true` never reads that table.
+[build]
+warnings = "deny"

@@ -1,8 +1,9 @@
 # Pinned compiler. rustup selects this exact release for every cargo/rustc
 # invocation in this checkout, so a local machine cannot drift from CI (clippy
 # runs with -D warnings, so a newer stable can fail the gate with a new lint).
-# Bump this version and the `toolchain:` inputs in .github/workflows/ci.yaml
-# and release.yaml together: dtolnay/rust-toolchain cannot read this file.
+# This is the only place the version is written: CI installs it with
+# `rustup toolchain install`, which reads this file, and scripts/
+# test-toolchain-pin.sh fails the gate if a workflow names a version itself.
 [toolchain]
 channel = "1.100.1"
 components = ["clippy", "rustfmt"]

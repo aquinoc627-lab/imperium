@@ -47,11 +47,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          # Keep in sync with rust-toolchain.toml (see ci.yaml).
-          toolchain: "1.100.1"
-          components: clippy
+      # rustup reads rust-toolchain.toml (see ci.yaml): the pinned channel plus
+      # its components, and the override also covers the `rustup target add`
+      # that cross-compiles the Intel macOS binary.
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
       - name: Setup Node (linux gate)
         if: runner.os == 'Linux'
         uses: actions/setup-node@v5

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The compiler pin lives in three literals: rust-toolchain.toml (what rustup
-# honors) and the `toolchain:` inputs in ci.yaml and release.yaml (the
-# dtolnay/rust-toolchain action cannot read the file). This gate fails when
-# they disagree, so a bump cannot update one and forget the others.
+# The compiler pin has one source of truth: rust-toolchain.toml. rustup reads
+# it, so CI and a local machine install the same release. This gate fails when
+# a workflow bypasses the file or names a version of its own — which is what
+# dtolnay/rust-toolchain forces, since the action cannot read the file.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -20,32 +20,38 @@ case "$channel" in
     ;;
 esac
 
+# The workflows no longer pass `components: clippy`, so the file must. CI runs
+# cargo clippy on every gate.
+grep -q '"clippy"' "$FILE" || {
+  echo "$FILE must list \"clippy\" in components (CI runs cargo clippy)" >&2
+  exit 1
+}
+
 for wf in .github/workflows/ci.yaml .github/workflows/release.yaml; do
   [ -f "$wf" ] || { echo "missing $wf" >&2; exit 1; }
 
-  # The action cannot read rust-toolchain.toml. @stable would install the
-  # newest stable and rustup would then override it with the pinned release:
-  # two toolchains per run, clippy on the wrong one.
-  grep -q 'dtolnay/rust-toolchain@master' "$wf" || {
-    echo "$wf: expected dtolnay/rust-toolchain@master" >&2
+  grep -q 'rustup toolchain install' "$wf" || {
+    echo "$wf: expected 'rustup toolchain install' so rustup reads $FILE" >&2
     exit 1
   }
-  if grep -q 'dtolnay/rust-toolchain@stable' "$wf"; then
-    echo "$wf: floating @stable defeats the pin; use @master + toolchain:" >&2
+
+  if grep -q 'dtolnay/rust-toolchain' "$wf"; then
+    echo "$wf: dtolnay/rust-toolchain cannot read $FILE; install with rustup" >&2
     exit 1
   fi
 
-  got="$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*"\([^"]*\)".*/\1/p' "$wf")"
-  count="$(printf '%s\n' "$got" | grep -c . || true)"
-  if [ "$count" -ne 1 ]; then
-    echo "$wf: expected exactly one toolchain: input, found $count" >&2
+  if grep -Eq '^[[:space:]]*toolchain:[[:space:]]*"?[0-9]+\.[0-9]' "$wf"; then
+    echo "$wf: hardcoded toolchain: input; the version belongs in $FILE only" >&2
     exit 1
   fi
-  if [ "$got" != "$channel" ]; then
-    echo "$wf: toolchain \"$got\" != channel \"$channel\" in $FILE" >&2
+
+  # RUSTUP_TOOLCHAIN outranks the toolchain file, so it would silently win.
+  if grep -q 'RUSTUP_TOOLCHAIN' "$wf"; then
+    echo "$wf: RUSTUP_TOOLCHAIN overrides $FILE" >&2
     exit 1
   fi
-  echo "$wf: toolchain \"$got\" matches $FILE"
+
+  echo "$wf: installs the toolchain from $FILE"
 done
 
-echo "toolchain pin checks ok"
+echo "toolchain pin checks ok (channel $channel)"

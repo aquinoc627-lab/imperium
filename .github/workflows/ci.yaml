@@ -30,13 +30,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          # Keep in sync with rust-toolchain.toml. The action cannot read the
-          # toolchain file; rustup would override whatever it installed here,
-          # leaving CI with two stables installed and the wrong one cached.
-          toolchain: "1.100.1"
-          components: clippy
+      # rustup reads rust-toolchain.toml: it installs the pinned channel with
+      # the components listed there and overrides the runner's default
+      # toolchain for every later step, so the version is written once.
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v2
       - name: Clippy (workspace members only)

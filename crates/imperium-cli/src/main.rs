@@ -340,7 +340,9 @@ fn main() -> Result<()> {
             }
         },
         Commands::Schedule { command } => match command {
-            ScheduleCommands::Add { form, slot, every } => schedule_add(&home, &form, &slot, every)?,
+            ScheduleCommands::Add { form, slot, every } => {
+                schedule_add(&home, &form, &slot, every)?
+            }
             ScheduleCommands::Remove { name } => schedule_remove(&home, &name)?,
             ScheduleCommands::Pause { name } => schedule_set_enabled(&home, &name, false)?,
             ScheduleCommands::Resume { name } => schedule_set_enabled(&home, &name, true)?,
@@ -895,9 +897,8 @@ fn schedule_set_enabled(home: &V0Home, name: &str, enabled: bool) -> Result<()> 
     if enabled {
         // Resuming recomputes the next fire from now; a paused schedule
         // never fires retroactively.
-        doc.next_run_at = (chrono::Utc::now()
-            + chrono::Duration::seconds(doc.every_secs as i64))
-            .to_rfc3339();
+        doc.next_run_at =
+            (chrono::Utc::now() + chrono::Duration::seconds(doc.every_secs as i64)).to_rfc3339();
     }
     save_schedule(&path, &doc)?;
     println!("{name}\t{}", if enabled { "resumed" } else { "paused" });
@@ -987,8 +988,6 @@ fn schedule_tick(home: &V0Home) -> Result<()> {
     Ok(())
 }
 
-
-
 /// Parsed form of an `--rule` argument for `policy impact`.
 #[derive(Debug, PartialEq)]
 enum ImpactRule {
@@ -1038,7 +1037,9 @@ fn policy_impact_report(home: &V0Home, rule: &ImpactRule) -> Result<(String, usi
     use imperium_core::policy::imp::PolicyDecision;
 
     let (verb, describe) = match rule {
-        ImpactRule::Deny { verb, pattern } => (verb.as_str(), format!("deny {verb} matching {pattern}")),
+        ImpactRule::Deny { verb, pattern } => {
+            (verb.as_str(), format!("deny {verb} matching {pattern}"))
+        }
         ImpactRule::RequireApproval { verb } => (verb.as_str(), format!("require approval {verb}")),
     };
 
@@ -1194,9 +1195,9 @@ mod schedule_tests {
     fn add_creates_enabled_schedule_with_future_fire_time() {
         let home = tmp_home();
         schedule_add(&home, "greet", "world", 60).unwrap();
-        let doc: ScheduleDoc = serde_json::from_str(&fs::read_to_string(
-            find_schedule(&home, "greet-"),
-        ).unwrap()).unwrap();
+        let doc: ScheduleDoc =
+            serde_json::from_str(&fs::read_to_string(find_schedule(&home, "greet-")).unwrap())
+                .unwrap();
         assert!(doc.enabled);
         assert_eq!(doc.form, "greet");
         assert!(chrono::DateTime::parse_from_rfc3339(&doc.next_run_at).is_ok());
@@ -1218,10 +1219,9 @@ mod schedule_tests {
         schedule_tick(&home).unwrap();
 
         // The file advanced out of the past.
-        let doc: ScheduleDoc = serde_json::from_str(
-            &fs::read_to_string(find_schedule(&home, "greet-")).unwrap(),
-        )
-        .unwrap();
+        let doc: ScheduleDoc =
+            serde_json::from_str(&fs::read_to_string(find_schedule(&home, "greet-")).unwrap())
+                .unwrap();
         assert!(doc.last_run_at.is_some());
         let next = chrono::DateTime::parse_from_rfc3339(&doc.next_run_at).unwrap();
         assert!(next > chrono::Utc::now() - chrono::Duration::seconds(5));
@@ -1307,11 +1307,16 @@ mod policy_tool_tests {
     fn impact_parses_deny_and_require_approval_forms() {
         assert_eq!(
             parse_impact_rule("deny read matching notes.txt").unwrap(),
-            ImpactRule::Deny { verb: "read".into(), pattern: "notes.txt".into() }
+            ImpactRule::Deny {
+                verb: "read".into(),
+                pattern: "notes.txt".into()
+            }
         );
         assert_eq!(
             parse_impact_rule("require approval write").unwrap(),
-            ImpactRule::RequireApproval { verb: "write".into() }
+            ImpactRule::RequireApproval {
+                verb: "write".into()
+            }
         );
         assert!(parse_impact_rule("deny read matching").is_err());
         assert!(parse_impact_rule("deny hug matching x").is_err());
@@ -1325,19 +1330,25 @@ mod policy_tool_tests {
         let _ = rec;
 
         // A deny on the path text must flip the read intent's decision.
-        let (report, changed) = policy_impact_report(&home, &ImpactRule::Deny {
-            verb: "read".into(),
-            pattern: "sample.txt".into(),
-        })
+        let (report, changed) = policy_impact_report(
+            &home,
+            &ImpactRule::Deny {
+                verb: "read".into(),
+                pattern: "sample.txt".into(),
+            },
+        )
         .unwrap();
         assert_eq!(changed, 1);
         assert!(report.contains("allow -> deny"), "{report}");
 
         // A non-matching pattern changes nothing.
-        let (_, changed0) = policy_impact_report(&home, &ImpactRule::Deny {
-            verb: "read".into(),
-            pattern: "not-in-the-ledger".into(),
-        })
+        let (_, changed0) = policy_impact_report(
+            &home,
+            &ImpactRule::Deny {
+                verb: "read".into(),
+                pattern: "not-in-the-ledger".into(),
+            },
+        )
         .unwrap();
         assert_eq!(changed0, 0);
     }
@@ -1351,9 +1362,12 @@ mod policy_tool_tests {
         home.compile("Read file a.txt", false).unwrap();
         home.compile("Read file b.txt", false).unwrap();
 
-        let (report, changed) = policy_impact_report(&home, &ImpactRule::RequireApproval {
-            verb: "read".into(),
-        })
+        let (report, changed) = policy_impact_report(
+            &home,
+            &ImpactRule::RequireApproval {
+                verb: "read".into(),
+            },
+        )
         .unwrap();
         assert_eq!(changed, 1, "{report}");
         assert!(report.contains("allow -> require_approval"), "{report}");
@@ -1362,8 +1376,7 @@ mod policy_tool_tests {
     #[test]
     fn coverage_counts_rules_and_intents() {
         let home = tmp_home();
-        home
-            .compile("Echo this message: coverage-probe", false)
+        home.compile("Echo this message: coverage-probe", false)
             .unwrap();
         let out = policy_coverage_report(&home).unwrap();
         assert!(out.contains("intents in ledger: 1"), "{out}");

@@ -6,7 +6,9 @@ help:
 	@just --list
 
 # One-shot after clone. Requires Node 22+ and rustup (compiler pinned in rust-toolchain.toml).
-v0: test-v0-js test-workbench test-v0-rust
+# Formatting fails the gate the way warnings do: fmt-check runs first, so drift
+# is rejected before any test compiles.
+v0: fmt-check test-v0-js test-workbench test-v0-rust
 	bash scripts/test-toolchain-pin.sh
 	bash scripts/v0-smoke.sh
 	bash scripts/test-release.sh
@@ -55,6 +57,9 @@ test-python:
 # --- Lint/Format ---
 fmt-rust:
 	cargo fmt -p imperium-core -p imperium-store -p imperium-cli
+
+fmt-check:
+	cargo fmt -p imperium-core -p imperium-store -p imperium-cli --check
 
 fmt-python:
 	cd python && uv run ruff format . && uv run ruff check --fix .

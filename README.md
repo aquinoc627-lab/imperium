@@ -84,6 +84,7 @@ cannot drift. Without `just`, the same steps are:
 ```bash
 cd web/v0 && node --experimental-strip-types --test src/*.test.ts
 (cd web/workbench && node --test)
+cargo fmt -p imperium-core -p imperium-store -p imperium-cli --check
 cargo test -p imperium-core
 cargo test -p imperium-store
 cargo test -p imperium-cli

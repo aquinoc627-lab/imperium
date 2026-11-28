@@ -243,13 +243,12 @@ impl V0Home {
     /// `imperium secret rotate` — fresh high-entropy secret in the active
     /// backend. Previously issued tokens stop verifying (that is the point).
     pub fn secret_rotate(&self) -> Result<String> {
-        let store: Box<dyn SecretStore> =
-            match crate::secret::resolve_backend(&self.root)? {
-                crate::secret::Backend::File => Box::new(crate::secret::FileStore::new(&self.root)),
-                crate::secret::Backend::Keychain => {
-                    Box::new(crate::secret::KeychainStore::new(&self.root))
-                }
-            };
+        let store: Box<dyn SecretStore> = match crate::secret::resolve_backend(&self.root)? {
+            crate::secret::Backend::File => Box::new(crate::secret::FileStore::new(&self.root)),
+            crate::secret::Backend::Keychain => {
+                Box::new(crate::secret::KeychainStore::new(&self.root))
+            }
+        };
         self.secret_rotate_to(store.as_ref())
     }
 

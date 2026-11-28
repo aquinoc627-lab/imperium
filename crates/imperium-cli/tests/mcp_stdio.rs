@@ -55,10 +55,7 @@ impl McpClient {
         writeln!(self.stdin, "{line}").expect("write request");
         self.stdin.flush().expect("flush request");
         let mut buf = String::new();
-        let n = self
-            .stdout
-            .read_line(&mut buf)
-            .expect("read response line");
+        let n = self.stdout.read_line(&mut buf).expect("read response line");
         assert!(n > 0, "server closed the connection without responding");
         serde_json::from_str(buf.trim()).expect("response parses as JSON")
     }
@@ -98,7 +95,10 @@ fn agent_host_conversation_end_to_end() {
     // The frozen tool list: compile/simulate/execute exist...
     let names = tool_names(&mut client);
     for tool in ["intent_compile", "intent_simulate", "intent_execute"] {
-        assert!(names.contains(&tool.to_string()), "missing {tool}: {names:?}");
+        assert!(
+            names.contains(&tool.to_string()),
+            "missing {tool}: {names:?}"
+        );
     }
     // ...and approval is still not a tool (Phase 14, re-pinned here).
     assert!(!names.contains(&"intent_approve".to_string()), "{names:?}");
@@ -109,7 +109,11 @@ fn agent_host_conversation_end_to_end() {
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"intent_compile","arguments":{"input":"Echo this message: ping"}}}"#,
     );
     assert_eq!(resp.pointer("/result/isError").unwrap(), false);
-    let text = resp.pointer("/result/content/0/text").unwrap().as_str().unwrap();
+    let text = resp
+        .pointer("/result/content/0/text")
+        .unwrap()
+        .as_str()
+        .unwrap();
     assert!(text.contains("compiled"), "{text}");
     let id = text.split('\t').next().unwrap().to_string();
 
@@ -117,7 +121,11 @@ fn agent_host_conversation_end_to_end() {
         r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"intent_simulate","arguments":{{"intent_id":"{id}"}}}}}}"#
     ));
     assert_eq!(resp.pointer("/result/isError").unwrap(), false);
-    let text = resp.pointer("/result/content/0/text").unwrap().as_str().unwrap();
+    let text = resp
+        .pointer("/result/content/0/text")
+        .unwrap()
+        .as_str()
+        .unwrap();
     assert!(text.contains("effects_preview"), "{text}");
 
     // An unknown tool is an in-band error, and the server survives it.
@@ -125,7 +133,11 @@ fn agent_host_conversation_end_to_end() {
         r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"approve_everything","arguments":{}}}"#,
     );
     assert_eq!(resp.pointer("/result/isError").unwrap(), true);
-    let text = resp.pointer("/result/content/0/text").unwrap().as_str().unwrap();
+    let text = resp
+        .pointer("/result/content/0/text")
+        .unwrap()
+        .as_str()
+        .unwrap();
     assert!(text.contains("unknown tool"), "{text}");
 
     // Alive after the error: ping still answers.

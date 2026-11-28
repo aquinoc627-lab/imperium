@@ -86,7 +86,10 @@ impl McpServer {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                let args = req.pointer("/params/arguments").cloned().unwrap_or(json!({}));
+                let args = req
+                    .pointer("/params/arguments")
+                    .cloned()
+                    .unwrap_or(json!({}));
                 let (text, is_error) = self.call_tool(&name, &args);
                 Some(json!({
                     "jsonrpc": "2.0",
@@ -200,27 +203,28 @@ impl McpServer {
         match name {
             "intent_compile" => {
                 let input = arg_str("input").unwrap_or_default();
-                let propose = args.get("propose").and_then(|v| v.as_bool()).unwrap_or(false);
+                let propose = args
+                    .get("propose")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let nl = resolve_nl(&input)?;
                 let rec = self.home.compile(&nl, propose)?;
-                Ok(format!(
-                    "{}\t{}\t{}",
-                    rec.ir.id, rec.status, rec.ir.name
-                ))
+                Ok(format!("{}\t{}\t{}", rec.ir.id, rec.status, rec.ir.name))
             }
             "intent_simulate" => {
                 let id = arg_str("intent_id").unwrap_or_default();
                 let trials = args.get("trials").and_then(|v| v.as_u64());
                 let seed = args.get("seed").and_then(|v| v.as_u64());
                 let rec = self.home.simulate_opts(&id, trials.map(|t| (t, seed)))?;
-                serde_json::to_string_pretty(
-                    rec.simulation.as_ref().expect("simulated"),
-                )
-                .map_err(|e| anyhow::anyhow!("{e}"))
+                serde_json::to_string_pretty(rec.simulation.as_ref().expect("simulated"))
+                    .map_err(|e| anyhow::anyhow!("{e}"))
             }
             "intent_execute" => {
                 let id = arg_str("intent_id").unwrap_or_default();
-                let shadow = args.get("shadow").and_then(|v| v.as_bool()).unwrap_or(false);
+                let shadow = args
+                    .get("shadow")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let rec = if shadow {
                     self.home.execute_shadow(&id)?
                 } else {
@@ -270,7 +274,9 @@ impl McpServer {
                 let form = arg_str("name").unwrap_or_default();
                 let slot = arg_str("slot").unwrap_or_default();
                 let trials = args.get("trials").and_then(|v| v.as_u64());
-                let rec = self.home.run_form(&form, &slot, trials.map(|t| (t, None)))?;
+                let rec = self
+                    .home
+                    .run_form(&form, &slot, trials.map(|t| (t, None)))?;
                 Ok(format!("{}\t{}", rec.ir.id, rec.status))
             }
             "policy_lint" => {
@@ -311,9 +317,7 @@ impl McpServer {
                     Ok(h) => h,
                     Err(e) => e,
                 };
-                let decision = match policy.as_ref().map(|p| {
-                    p.evaluate(&verb, &host, &path)
-                }) {
+                let decision = match policy.as_ref().map(|p| p.evaluate(&verb, &host, &path)) {
                     Some(d) => d,
                     None => imperium_core::policy::imp::PolicyDecision::Allow { rule: None },
                 };
@@ -357,7 +361,10 @@ mod tests {
         let resp = server
             .handle(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#)
             .unwrap();
-        assert_eq!(resp.pointer("/result/protocolVersion").unwrap(), "2025-06-18");
+        assert_eq!(
+            resp.pointer("/result/protocolVersion").unwrap(),
+            "2025-06-18"
+        );
         assert_eq!(resp.pointer("/result/serverInfo/name").unwrap(), "imperium");
         assert!(resp.pointer("/result/capabilities/tools").is_some());
     }
@@ -378,10 +385,7 @@ mod tests {
             .handle(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
             .unwrap();
         let tools = resp.pointer("/result/tools").unwrap().as_array().unwrap();
-        let names: Vec<&str> = tools
-            .iter()
-            .map(|t| t["name"].as_str().unwrap())
-            .collect();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"intent_compile"));
         assert!(names.contains(&"intent_simulate"));
         // Approval is not a tool.
@@ -394,7 +398,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(resp.pointer("/result/isError").unwrap(), false);
-        let text = resp.pointer("/result/content/0/text").unwrap().as_str().unwrap();
+        let text = resp
+            .pointer("/result/content/0/text")
+            .unwrap()
+            .as_str()
+            .unwrap();
         assert!(text.contains("compiled"), "{text}");
 
         let id = text.split('\t').next().unwrap().to_string();
@@ -406,7 +414,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(resp.pointer("/result/isError").unwrap(), false);
-        let text = resp.pointer("/result/content/0/text").unwrap().as_str().unwrap();
+        let text = resp
+            .pointer("/result/content/0/text")
+            .unwrap()
+            .as_str()
+            .unwrap();
         assert!(text.contains("effects_preview"), "{text}");
     }
 
@@ -453,7 +465,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(resp.pointer("/result/isError").unwrap(), true);
-        let text = resp.pointer("/result/content/0/text").unwrap().as_str().unwrap();
+        let text = resp
+            .pointer("/result/content/0/text")
+            .unwrap()
+            .as_str()
+            .unwrap();
         assert!(text.contains("unknown tool"), "{text}");
     }
 

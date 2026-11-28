@@ -676,7 +676,7 @@ fn policy_test(home: &V0Home) -> Result<()> {
 
     let test_path = home.root.join("policy.tests.json");
     let data = if test_path.exists() {
-        std::fs::read_to_string(&test_path)?
+        fs::read_to_string(&test_path)?
     } else {
         println!("No .imperium/policy.tests.json found; skipping.");
         return Ok(());
@@ -743,7 +743,7 @@ fn policy_test(home: &V0Home) -> Result<()> {
         };
         let decision = match policy.as_ref().map(|p| p.evaluate(verb, &target, &text)) {
             Some(d) => d,
-            None => imperium_core::policy::imp::PolicyDecision::Allow { rule: None },
+            None => PolicyDecision::Allow { rule: None },
         };
         let got = match decision {
             PolicyDecision::Allow { .. } => "allow",
@@ -1347,7 +1347,7 @@ mod policy_tool_tests {
         let home = tmp_home();
         // b.txt is already denied by policy (glob must match the full nl line);
         // a.txt is an ordinary allow.
-        std::fs::write(home.root.join("policy.imp"), "deny read matching *b.txt*\n").unwrap();
+        fs::write(home.root.join("policy.imp"), "deny read matching *b.txt*\n").unwrap();
         home.compile("Read file a.txt", false).unwrap();
         home.compile("Read file b.txt", false).unwrap();
 

@@ -222,7 +222,7 @@ impl V0Home {
 
     /// Injectable core of bind — tests use an in-memory store so the real
     /// `security` CLI is never executed from the test suite.
-    pub fn secret_bind_to(&self, store: &dyn crate::secret::SecretStore) -> Result<String> {
+    pub fn secret_bind_to(&self, store: &dyn SecretStore) -> Result<String> {
         let file = crate::secret::FileStore::new(&self.root);
         let value = file
             .get()?
@@ -243,7 +243,7 @@ impl V0Home {
     /// `imperium secret rotate` — fresh high-entropy secret in the active
     /// backend. Previously issued tokens stop verifying (that is the point).
     pub fn secret_rotate(&self) -> Result<String> {
-        let store: Box<dyn crate::secret::SecretStore> =
+        let store: Box<dyn SecretStore> =
             match crate::secret::resolve_backend(&self.root)? {
                 crate::secret::Backend::File => Box::new(crate::secret::FileStore::new(&self.root)),
                 crate::secret::Backend::Keychain => {
@@ -254,7 +254,7 @@ impl V0Home {
     }
 
     /// Injectable core of rotate.
-    pub fn secret_rotate_to(&self, store: &dyn crate::secret::SecretStore) -> Result<String> {
+    pub fn secret_rotate_to(&self, store: &dyn SecretStore) -> Result<String> {
         let fresh = crate::secret::generate_secret();
         store.put(&fresh)?;
         if store.label() != "file" {
@@ -302,7 +302,7 @@ impl V0Home {
     }
 
     /// World facts (store view) mapped into the core kernel's input type.
-    pub fn core_world_stats(&self) -> Result<std::collections::BTreeMap<String, CapabilityStat>> {
+    pub fn core_world_stats(&self) -> Result<BTreeMap<String, CapabilityStat>> {
         let stats = self.ledger()?.world_stats()?;
         Ok(stats
             .into_iter()
@@ -1301,7 +1301,7 @@ fn symlink_escape_guard(root: &Path, rel: &str) -> Result<()> {
     let mut current = root.to_path_buf();
     for comp in rel.split('/').filter(|p| !p.is_empty()) {
         current.push(comp);
-        match std::fs::symlink_metadata(&current) {
+        match fs::symlink_metadata(&current) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 bail!("symlink escape denied: {}", current.display());
             }
@@ -2361,7 +2361,7 @@ mod tests {
     fn fresh_file_secret_is_high_entropy_hex() {
         let home = tmp_home();
         let path = home.root.join("token.secret");
-        let value = std::fs::read_to_string(&path).unwrap();
+        let value = fs::read_to_string(&path).unwrap();
         assert_eq!(value.len(), 64);
         assert!(value.chars().all(|c| c.is_ascii_hexdigit()));
     }
@@ -2369,7 +2369,7 @@ mod tests {
     #[test]
     fn signing_uses_the_file_secret_stably() {
         let home = tmp_home();
-        let before = std::fs::read_to_string(home.root.join("token.secret")).unwrap();
+        let before = fs::read_to_string(home.root.join("token.secret")).unwrap();
         let rec = home
             .compile("Echo this message: secret-smoke", false)
             .unwrap();
@@ -2378,16 +2378,16 @@ mod tests {
         home.approve(&id).unwrap();
         home.execute(&id).unwrap();
         // Signing must never regenerate or disturb the stored secret.
-        let after = std::fs::read_to_string(home.root.join("token.secret")).unwrap();
+        let after = fs::read_to_string(home.root.join("token.secret")).unwrap();
         assert_eq!(before, after);
     }
 
     #[test]
     fn rotate_replaces_the_file_secret() {
         let home = tmp_home();
-        let old = std::fs::read_to_string(home.root.join("token.secret")).unwrap();
+        let old = fs::read_to_string(home.root.join("token.secret")).unwrap();
         let msg = home.secret_rotate().unwrap();
-        let new = std::fs::read_to_string(home.root.join("token.secret")).unwrap();
+        let new = fs::read_to_string(home.root.join("token.secret")).unwrap();
         assert_ne!(old, new);
         assert_eq!(new.len(), 64);
         assert!(msg.contains("WARNING"));
@@ -2397,7 +2397,7 @@ mod tests {
     fn status_reports_file_posture_without_creating_anything() {
         let home = tmp_home();
         let fp = crate::secret::fingerprint(
-            &std::fs::read_to_string(home.root.join("token.secret")).unwrap(),
+            &fs::read_to_string(home.root.join("token.secret")).unwrap(),
         );
         let status = home.secret_status().unwrap();
         assert!(status.starts_with("backend=file"), "{status}");
@@ -2414,13 +2414,13 @@ mod tests {
     #[test]
     fn bind_migrates_value_to_the_injected_store_and_removes_the_file() {
         let home = tmp_home();
-        let legacy = std::fs::read_to_string(home.root.join("token.secret")).unwrap();
+        let legacy = fs::read_to_string(home.root.join("token.secret")).unwrap();
         let store = crate::secret::MemoryStore::new();
         let msg = home.secret_bind_to(&store).unwrap();
         // Value preserved, plaintext gone, choice recorded.
         assert_eq!(store.get().unwrap().as_deref(), Some(legacy.as_str()));
         assert!(!home.root.join("token.secret").exists());
-        let marker = std::fs::read_to_string(home.root.join("secret.backend")).unwrap();
+        let marker = fs::read_to_string(home.root.join("secret.backend")).unwrap();
         assert_eq!(marker.trim(), "keychain");
         assert!(msg.contains("bound to memory"));
     }
@@ -2428,7 +2428,7 @@ mod tests {
     #[test]
     fn bind_with_no_file_secret_fails_cleanly() {
         let bare = std::env::temp_dir().join(format!("imperium-v0-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&bare).unwrap();
+        fs::create_dir_all(&bare).unwrap();
         let home = V0Home { root: bare };
         let store = crate::secret::MemoryStore::new();
         assert!(home.secret_bind_to(&store).is_err());

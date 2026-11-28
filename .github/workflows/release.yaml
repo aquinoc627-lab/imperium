@@ -47,8 +47,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          # Keep in sync with rust-toolchain.toml (see ci.yaml).
+          toolchain: "1.100.1"
           components: clippy
       - name: Setup Node (linux gate)
         if: runner.os == 'Linux'

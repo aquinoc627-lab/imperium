@@ -30,8 +30,12 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          # Keep in sync with rust-toolchain.toml. The action cannot read the
+          # toolchain file; rustup would override whatever it installed here,
+          # leaving CI with two stables installed and the wrong one cached.
+          toolchain: "1.100.1"
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v2

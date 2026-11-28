@@ -16,7 +16,8 @@ slice in [`web/workbench`](web/workbench). See [`specs/STATUS.md`](specs/STATUS.
 
 ## After clone
 
-Node 22+ and Rust stable:
+Node 22+, rustup, and the compiler pinned in `rust-toolchain.toml` (rustup
+installs it on first use):
 
 ```bash
 just v0
